@@ -117,7 +117,8 @@ details label:first-of-type { margin-top: 20px; }
   .brand { font-size: 17px; }
   .brand > span:nth-child(2) { display: none; }
   .brand small { align-self: center; margin: 0; font-size: 9px; }
-  .topbar .quiet { padding: 8px; font-size: 11px; }
+  .top-actions { min-width: 0; gap: 4px; overflow-x: auto; }
+  .topbar .quiet { padding: 8px 5px; font-size: 11px; }
   .engine-state { margin-left: 0; gap: 0; font-size: 0; }
   .workspace { display: block; height: auto; min-height: auto; padding-bottom: 330px; }
   .stage { height: calc(100svh - 190px); min-height: 370px; }
