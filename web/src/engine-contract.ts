@@ -138,7 +138,7 @@ export type EngineConfiguration = {
 
 /** Payload each worker request carries, keyed by its discriminant. */
 export type EngineRequests = {
-  init: Record<never, never>;
+  init: { tryGpu?: boolean };
   inspect: { bytes: ArrayBuffer; limits?: string };
   preview: { bytes: ArrayBuffer; maximumDimension: number; developSensorData: boolean; rawWhiteBalance: string; rawDemosaic: string };
   configure: EngineConfiguration;
@@ -157,7 +157,7 @@ export type EngineRequests = {
 export type EngineResults = {
   init: {
     version: string;
-    gpu: string;
+    gpu: string | null;
     limits: PortableLimits;
     settings: Record<string, unknown>;
     referenceThreads: number;

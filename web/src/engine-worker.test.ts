@@ -80,6 +80,7 @@ async function loadWorker(options: {
     location: { origin: "http://localhost" },
   });
   vi.stubGlobal("navigator", {
+    gpu: {},
     hardwareConcurrency: environment.hardwareConcurrency,
     userAgent: environment.userAgent,
   });
@@ -214,6 +215,23 @@ describe("engine worker request chain", () => {
 });
 
 describe("engine loading", () => {
+  it.each(["page", "worker", "adapter"])("keeps Reference available when the %s lacks WebGPU", async (missing) => {
+    const handle = fakeHandle({ enable_gpu: vi.fn(async () => { throw new Error("no adapter"); }) });
+    const { module } = fakeModule(handle);
+    const worker = await loadWorker({ module, environment: SINGLE_THREADED });
+    if (missing === "worker") vi.stubGlobal("navigator", SINGLE_THREADED);
+
+    const init = await worker.request({ id: 1, type: "init", tryGpu: missing !== "page" });
+    expect(init).toMatchObject({ ok: true, value: { gpu: null } });
+    const result = await worker.request({
+      id: 2, type: "process", ...CONFIG, film: "fuji_400h", bytes: new ArrayBuffer(4),
+      format: "jpeg", quality: 90, scale: 1, mode: "reference",
+    });
+    expect(result.ok).toBe(true);
+    expect(handle.enable_gpu).toHaveBeenCalledTimes(missing === "adapter" ? 1 : 0);
+    expect(handle.process_reference_rotated).toHaveBeenCalledOnce();
+  });
+
   it("initializes a threaded build and reports its thread count", async () => {
     const { module } = fakeModule(fakeHandle());
     const worker = await loadWorker({ module });

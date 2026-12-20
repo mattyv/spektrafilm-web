@@ -31,7 +31,7 @@ const app = document.querySelector<HTMLElement>("#app")!;
 app.innerHTML = `
   <header class="topbar">
     <a class="brand" href="/" aria-label="Spektra Mobile home"><span class="mark">S</span><span>Spektra <i>Mobile</i></span><small id="product-version">v…</small></a>
-    <div class="engine-state" id="engine-state" role="status"><span></span>Checking WebGPU</div>
+    <div class="engine-state" id="engine-state" role="status"><span></span>Starting local engine</div>
     <div class="top-actions"><label class="quiet add-files">Open more<input id="add-input" type="file" multiple accept="image/*,.dng,.cr2,.cr3,.nef,.nrw,.arw,.raf,.orf,.rw2,.pef,.srw,.x3f,.iiq,.3fr" /></label><button class="quiet" id="undo" type="button" disabled>Undo</button><button class="quiet" id="rotate" type="button" disabled>Rotate</button><button class="quiet" id="reset-view" type="button" disabled>Reset view</button><button class="quiet" id="compare" type="button" disabled>Before / After</button></div>
   </header>
   <section class="workspace">
@@ -53,6 +53,7 @@ app.innerHTML = `
       </dialog>
       <figure class="preview" id="preview" hidden>
         <img id="preview-image" alt="Current photo preview" />
+        <div id="preview-status" role="status"></div>
         <div class="preview-meta" id="preview-meta"></div>
       </figure>
     </div>
@@ -259,6 +260,7 @@ const chineseLabels: Record<string, string> = {
   "Show before": "顯示原圖",
   "Show after": "顯示效果",
   "Render after": "渲染效果",
+  "Rendering preview on CPU…": "正在使用 CPU 渲染預覽…",
   "Rendering after…": "正在渲染效果…",
   "Use safe": "使用安全尺寸",
   Negative: "底片",
@@ -368,7 +370,7 @@ const pending = new Map<number, { resolve: (value: unknown) => void; reject: (er
 function stopEngine(message: string) {
   for (const request of pending.values()) request.reject(new Error(message));
   pending.clear();
-  gpuReady = false;
+  engineReady = false;
   state.classList.add("error");
   state.lastChild!.textContent = "Engine stopped — reload to recover";
   setEditingDisabled(true);
@@ -419,6 +421,7 @@ const cameraCancel = document.querySelector<HTMLButtonElement>("#camera-cancel")
 const addInput = document.querySelector<HTMLInputElement>("#add-input")!;
 const preview = document.querySelector<HTMLElement>("#preview")!;
 const previewImage = document.querySelector<HTMLImageElement>("#preview-image")!;
+const previewStatus = document.querySelector<HTMLElement>("#preview-status")!;
 const previewMeta = document.querySelector<HTMLElement>("#preview-meta")!;
 const empty = document.querySelector<HTMLElement>("#empty-state")!;
 const queueElement = document.querySelector<HTMLElement>("#queue")!;
@@ -444,7 +447,8 @@ const whiteBalancePicker = document.querySelector<HTMLButtonElement>("#white-bal
 const whiteBalanceMode = document.querySelector<HTMLSelectElement>("#white-balance-mode")!;
 let queue: QueueItem[] = [];
 let selectedId = "";
-let gpuReady = false;
+let engineReady = false;
+let gpuAvailable = false;
 let settings: Record<string, any> | undefined;
 let configuration = Promise.resolve();
 let batchRunning = false;
@@ -513,21 +517,18 @@ cameraDialog.addEventListener("cancel", (event) => {
 });
 
 async function initialize(cleanup = true, ready = true) {
-  if (!("gpu" in navigator)) {
-    state.classList.add("error");
-    state.lastChild!.textContent = "WebGPU required";
-    input.disabled = true;
-    return;
-  }
-  const info = await askEngine({ type: "init" });
+  const info = await askEngine({ type: "init", tryGpu: "gpu" in navigator });
+  gpuAvailable = info.gpu !== null;
+  document.querySelector<HTMLButtonElement>('[data-mode="fast"]')!.disabled = !gpuAvailable || batchRunning;
+  if (!gpuAvailable) selectMode("reference");
   if (cleanup) await clearStoredResults().catch(() => undefined);
   settings = info.settings;
   sharedRecipe = currentRecipe("Default");
   renderSuperAdvanced();
   refreshSavedRecipes();
-  gpuReady = ready;
+  engineReady = ready;
   state.classList.toggle("ready", ready);
-  state.dataset.readyText = `Local engine · ${info.referenceThreads} Reference ${info.referenceThreads === 1 ? "thread" : "threads"}`;
+  state.dataset.readyText = !gpuAvailable ? "Local engine · Reference only (CPU)" : `Local engine · ${info.referenceThreads} Reference ${info.referenceThreads === 1 ? "thread" : "threads"}`;
   state.lastChild!.textContent = ready ? state.dataset.readyText : "Restarting local engine";
   productVersion.textContent = `v${__APP_VERSION__}`;
 }
@@ -541,7 +542,7 @@ async function restartEngine() {
   for (const request of pending.values()) request.reject(new Error("Export cancelled"));
   pending.clear();
   configuration = Promise.resolve();
-  gpuReady = false;
+  engineReady = false;
   state.classList.remove("ready", "error");
   state.lastChild!.textContent = "Restarting local engine";
   if (webkit) await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -552,7 +553,7 @@ async function restartEngine() {
     showRecipe(activeRecipe);
     await configuration;
   }
-  gpuReady = true;
+  engineReady = true;
   state.classList.add("ready");
   state.lastChild!.textContent = state.dataset.readyText!;
   if (selected) renderSelected(selected);
@@ -895,7 +896,7 @@ function refreshSavedRecipes() {
 }
 
 async function addFiles(files: File[]) {
-  if (!gpuReady) {
+  if (!engineReady) {
     notify("The local engine is still starting. Try again in a moment.");
     return;
   }
@@ -997,7 +998,7 @@ function renderSelected(item: QueueItem) {
       ? `${size} · Desktop app · full resolution`
       : item.inspection.requiresResize
       ? item.approvedScale
-        ? `${size} · Approved · Fast ${fastSafe.toFixed(1)} MP · Reference ${referenceSafe.toFixed(1)} MP`
+        ? `${size} · Approved · ${gpuAvailable ? `Fast ${fastSafe.toFixed(1)} MP · ` : ""}Reference ${referenceSafe.toFixed(1)} MP`
         : `${size} · Size choice required for this device`
       : `${size} · Safe to process locally`;
     previewMeta.append(message);
@@ -1016,7 +1017,7 @@ function renderSelected(item: QueueItem) {
   } else {
     previewMeta.textContent = item.error ?? "Reading image locally…";
   }
-  exportButton.disabled = !gpuReady || batchRunning || !isProcessable(item);
+  exportButton.disabled = !engineReady || batchRunning || !isProcessable(item);
   compareButton.disabled = batchRunning || !isProcessable(item);
   rotateButton.disabled = batchRunning || !isProcessable(item);
   whiteBalancePicker.disabled = batchRunning || !isProcessable(item);
@@ -1079,7 +1080,7 @@ function renderQueue() {
     card.append(discard);
     return card;
   }));
-  exportQueueButton.disabled = !gpuReady || batchRunning || importsPending > 0 || !queue.some(isProcessable);
+  exportQueueButton.disabled = !engineReady || batchRunning || importsPending > 0 || !queue.some(isProcessable);
   renderLightroom();
 }
 
@@ -1192,6 +1193,7 @@ async function refreshLivePreview() {
   if (!item || !isProcessable(item)) return;
   const revision = previewRevision;
   previewRendering = true;
+  if (!gpuAvailable) previewStatus.textContent = labelText("Rendering preview on CPU…");
   try {
     await configuration;
     const url = await renderAfter(item);
@@ -1205,6 +1207,7 @@ async function refreshLivePreview() {
   } catch (error) {
     notify(error instanceof Error ? error.message : String(error));
   } finally {
+    previewStatus.textContent = "";
     previewRendering = false;
     if (revision !== previewRevision) scheduleLivePreview();
   }
@@ -1301,7 +1304,7 @@ function download(blob: Blob, name: string) {
 function setEditingDisabled(disabled: boolean) {
   document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>(
     "#film-stock,#print-stock,#exposure,#warmth,#auto-exposure,#grain,#halation,#sharpness,#scan-target,#output-colour,#adjustment-scope,#rotate,#reset-view,#compare,#white-balance-mode,#white-balance-picker,#raw-white-balance,#raw-demosaic,#gamut-lightness-active,#photo-input,#file-input,#add-input,#camera-open,#undo,#saved-recipes,#import-recipe,#output-format,#jpeg-quality,[data-mode],.adjustment-control,#super-advanced input,#super-advanced select,.queue-select,.queue-discard",
-  ).forEach((control) => { control.disabled = disabled; });
+  ).forEach((control) => { control.disabled = disabled || (!gpuAvailable && control.dataset.mode === "fast"); });
 }
 
 whiteBalancePicker.addEventListener("click", () => {
@@ -1373,21 +1376,22 @@ document.querySelector("#drop-zone")!.addEventListener("drop", (event) => {
   addFiles(Array.from((event as DragEvent).dataTransfer?.files ?? []));
 });
 
+function selectMode(nextMode: "reference" | "fast") {
+  const changed = nextMode !== exportMode;
+  if (changed) {
+    invalidateStoredResults();
+    invalidateProcessedPreviews();
+  }
+  exportMode = nextMode;
+  document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((item) => item.setAttribute("aria-pressed", String(item.dataset.mode === nextMode)));
+  exportButton.textContent = labelText(exportMode === "reference" ? "Export reference quality" : "Export with Fast GPU");
+  const selected = queue.find((item) => item.id === selectedId);
+  if (selected) renderSelected(selected);
+  if (changed) scheduleLivePreview();
+}
+
 document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const nextMode = button.dataset.mode as "reference" | "fast";
-    const changed = nextMode !== exportMode;
-    if (changed) {
-      invalidateStoredResults();
-      invalidateProcessedPreviews();
-    }
-    exportMode = nextMode;
-    document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
-    exportButton.textContent = labelText(exportMode === "reference" ? "Export reference quality" : "Export with Fast GPU");
-    const selected = queue.find((item) => item.id === selectedId);
-    if (selected) renderSelected(selected);
-    if (changed) scheduleLivePreview();
-  });
+  button.addEventListener("click", () => selectMode(button.dataset.mode as "reference" | "fast"));
 });
 
 document.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((range) => {

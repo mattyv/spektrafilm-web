@@ -71,20 +71,6 @@ function encodedDimensions(bytes: Buffer, format: "jpeg" | "png" | "tiff") {
   return { width, height };
 }
 
-// Playwright's WebKit build on Linux has no WebGPU: navigator.gpu is absent, and there is no
-// flag or preference that turns it on — a Chromium-style --enable-webgpu makes WebKit exit.
-// The app requires WebGPU, so it stops at "WebGPU required" and every test below fails at its
-// first assertion, before reaching any application behaviour. Skip there rather than report a
-// failure the environment cannot avoid; wherever WebGPU exists — macOS, and the production
-// smoke run in scripts/deploy-cloudflare.sh — the whole suite still runs as before.
-//
-// The probe must happen on the app's own origin: navigator.gpu is not exposed on about:blank
-// even in a browser that has it, so checking before navigating would skip everywhere.
-test.beforeEach(async ({ page }) => {
-  await page.goto("/");
-  test.skip(!(await page.evaluate(() => "gpu" in navigator)), "browser has no WebGPU; the engine cannot start");
-});
-
 test("fits the iPhone Safari viewport and exposes distinct photo and RAW filters", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
@@ -189,6 +175,7 @@ test("applies Auto white balance to a large RAW without a second image decode", 
 });
 
 test("bounds a large photo before repeated iPhone slider previews", async ({ page }) => {
+  test.setTimeout(10 * 60_000);
   await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const jpeg = await page.evaluate(async () => {
@@ -237,9 +224,11 @@ test("keeps every Leica renderer and output format inside the iPhone memory budg
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles(leicaDng);
   await page.getByRole("button", { name: /^Use safe/ }).click();
-  await expect(page.locator("#preview-meta")).toContainText("Fast 2.0 MP · Reference 1.0 MP");
+  const fast = await page.locator('[data-mode="fast"]').isEnabled();
+  await expect(page.locator("#preview-meta")).toContainText(fast ? "Fast 2.0 MP · Reference 1.0 MP" : "Reference 1.0 MP");
 
   for (const mode of [{ button: "Fast GPU", maxPixels: 2_100_000 }, { button: "Reference Quality", maxPixels: 1_100_000 }]) {
+    if (!fast && mode.button === "Fast GPU") continue;
     await page.getByRole("button", { name: mode.button, exact: true }).click();
     for (const format of ["jpeg", "png", "tiff"] as const) {
       await page.locator("#output-format").selectOption(format);

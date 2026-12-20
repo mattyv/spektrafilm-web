@@ -18,8 +18,8 @@ SpektraFilm models scene light passing through film, print paper, and a scanner.
 | Standard image decode | Assume encoded sRGB, decode its transfer curve, then supply linear sRGB to the simulator. |
 | RAW decode | Apply black and white levels, demosaic, crop, camera white balance, and the camera matrix; output linear sRGB. |
 | Simulation | Linear sRGB → film → optional print → scan. |
-| Preview | Process a reduced image with Fast GPU and encode it for browser display. |
-| Reference export | Process the source locally with the f64 CPU path, then encode and tag the selected output colour space. |
+| Preview | Process a reduced image with the selected renderer. If WebGPU is unavailable, the app automatically uses Reference Quality on the CPU for both previews and exports. |
+| Reference export | On phones, process up to 1 MP locally using the bounded preview for standard photos and the original file for RAW. Encode and tag the selected output colour space. |
 
 The browser adapter always declares linear sRGB input because both of its current decoders produce linear sRGB. Imported recipes cannot override that decoder contract.
 

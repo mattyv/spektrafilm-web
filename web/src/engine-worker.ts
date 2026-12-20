@@ -13,6 +13,7 @@ import { replaceAfterReady } from "./engine-transaction";
 import { referenceThreadCount } from "./runtime";
 
 let engine: EngineModule | undefined;
+let gpuEnabled = false;
 let processor: EngineHandle | undefined;
 let filtersAsset: Uint8Array | undefined;
 let lutAsset: Uint8Array | undefined;
@@ -59,7 +60,7 @@ async function loadEngine(): Promise<EngineModule> {
   return engine;
 }
 
-async function initialize(api: EngineModule): Promise<EngineResults["init"]> {
+async function initialize(api: EngineModule, tryGpu = true): Promise<EngineResults["init"]> {
   const [film, print, filters, lut] = await Promise.all([
     bytes("/data/profiles/kodak_portra_400.json"),
     bytes("/data/profiles/kodak_portra_endura.json"),
@@ -69,7 +70,10 @@ async function initialize(api: EngineModule): Promise<EngineResults["init"]> {
   filtersAsset = filters;
   lutAsset = lut;
   processor = new api.BrowserEngine(film, print, filters, lut);
-  const gpu = await processor.enable_gpu();
+  // The Reference renderer only needs the WASM engine. Worker WebGPU support
+  // can differ from the page, and an exposed API may still have no adapter.
+  const gpu = tryGpu && "gpu" in navigator ? await processor.enable_gpu().catch(() => null) : null;
+  gpuEnabled = gpu !== null;
   return {
     version: __APP_VERSION__,
     gpu,
@@ -91,7 +95,9 @@ async function configure(api: EngineModule, data: EngineConfiguration): Promise<
     ]);
     const replacement = new api.BrowserEngine(film, print, filtersAsset, lutAsset, data.settings);
     replacement.set_raw_development(data.rawWhiteBalance, data.rawDemosaic);
-    processor = await replaceAfterReady(processor, replacement, (candidate) => candidate.enable_gpu());
+    processor = await replaceAfterReady(processor, replacement, async (candidate) => {
+      if (gpuEnabled) await candidate.enable_gpu();
+    });
     currentFilm = data.film;
     currentPrint = data.print;
   }
@@ -121,7 +127,7 @@ async function handle(data: EngineRequest): Promise<EngineResults[keyof EngineRe
   const api = await loadEngine();
   switch (data.type) {
     case "init":
-      return await initialize(api);
+      return await initialize(api, data.tryGpu);
     case "inspect":
       return JSON.parse(api.inspect_image(new Uint8Array(data.bytes), data.limits));
     case "preview":

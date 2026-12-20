@@ -8,10 +8,20 @@ async function ready(page: import("@playwright/test").Page) {
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
 }
 
-test("reports missing WebGPU", async ({ page }) => {
+test("previews and exports with Reference when WebGPU is missing", async ({ page }) => {
+  test.setTimeout(5 * 60_000);
   await page.addInitScript(() => delete (Navigator.prototype as unknown as { gpu?: unknown }).gpu);
-  await page.goto("/");
-  await expect(page.locator("#engine-state")).toContainText("WebGPU required");
+  await ready(page);
+  const fast = page.locator('[data-mode="fast"]');
+  await expect(fast).toBeDisabled();
+  await expect(page.locator('[data-mode="reference"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#photo-input").setInputFiles({ name: "cpu.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.locator("#preview-status")).toContainText("Rendering preview on CPU", { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 60_000 });
+  const download = page.waitForEvent("download");
+  await page.locator("#export").click();
+  expect(await (await download).failure()).toBeNull();
+  await expect(fast).toBeDisabled();
 });
 
 test("reports worker startup failures", async ({ page }) => {
