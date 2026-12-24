@@ -46,6 +46,7 @@ impl Default for DeviceLimits {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInspection {
+    pub is_raw: bool,
     pub width: u32,
     pub height: u32,
     pub megapixels: f64,
@@ -207,6 +208,7 @@ fn inspect_dimensions(
     let maximum_safe_pixels = memory_budget_bytes / 80;
 
     Ok(ImageInspection {
+        is_raw: false,
         width,
         height,
         megapixels: f64::from(width) * f64::from(height) / 1_000_000.0,
@@ -223,13 +225,23 @@ fn inspect_image_inner(
     limits: DeviceLimits,
 ) -> Result<ImageInspection, InspectError> {
     let source = rawler::rawsource::RawSource::new_from_slice(bytes);
-    let (width, height) = match rawler::decode_dummy(&source) {
-        Ok(raw) => (raw.width as u32, raw.height as u32),
-        Err(_) => image::ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(image::ImageError::IoError)?
-            .into_dimensions()?,
-    };
+    match rawler::decode_dummy(&source) {
+        Ok(raw) => {
+            let mut inspection = inspect_dimensions(raw.width as u32, raw.height as u32, limits)?;
+            inspection.is_raw = true;
+            return Ok(inspection);
+        }
+        // A recognized RAW may also contain a readable TIFF thumbnail. Export
+        // uses the RAW decoder, so don't report that thumbnail as the source.
+        Err(error) if rawler::get_decoder(&source).is_ok() => {
+            return Err(InspectError::Raw(error.to_string()));
+        }
+        Err(_) => {}
+    }
+    let (width, height) = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(image::ImageError::IoError)?
+        .into_dimensions()?;
     inspect_dimensions(width, height, limits)
 }
 
@@ -351,21 +363,12 @@ pub fn raw_preview(
     let preview = if develop_sensor_data {
         None
     } else {
-        let mut preview = decoder
-            .full_image(&source, &params)
-            .map_err(|error| JsValue::from_str(&format!("RAW preview failed: {error}")))?;
-        if preview.is_none() {
-            preview = decoder
-                .preview_image(&source, &params)
-                .map_err(|error| JsValue::from_str(&format!("RAW preview failed: {error}")))?;
-        }
-        if preview.is_none() {
-            preview = decoder
-                .thumbnail_image(&source, &params)
-                .map_err(|error| JsValue::from_str(&format!("RAW preview failed: {error}")))?;
-        }
-        preview
+        // Optional embedded images can fail independently of the sensor data.
+        decoder.full_image(&source, &params).ok().flatten()
+            .or_else(|| decoder.preview_image(&source, &params).ok().flatten())
+            .or_else(|| decoder.thumbnail_image(&source, &params).ok().flatten())
     };
+    let developing = preview.is_none();
     let mut preview = match preview {
         Some(image) => image,
         None => {
@@ -385,7 +388,7 @@ pub fn raw_preview(
         preview.apply_orientation(orientation);
     }
     let preview = preview.thumbnail(maximum_size.max(1), maximum_size.max(1));
-    let preview = if develop_sensor_data {
+    let preview = if developing {
         let mut preview = preview.to_rgb32f();
         preview.as_mut().iter_mut().for_each(|value| *value = raw_preview_channel(*value));
         image::DynamicImage::ImageRgb32F(preview).to_rgb8()
@@ -2746,14 +2749,24 @@ mod tests {
         image.write_to(&mut bytes, ImageFormat::Png).unwrap();
 
         let inspected = inspect_image_inner(bytes.get_ref(), DeviceLimits::default()).unwrap();
+        assert!(!inspected.is_raw);
         assert_eq!((inspected.width, inspected.height), (3, 2));
         assert!(!inspected.requires_resize);
+    }
+
+    #[test]
+    fn unknown_picker_bytes_report_an_image_error() {
+        assert!(matches!(
+            inspect_image_inner(b"broken", DeviceLimits::default()),
+            Err(InspectError::Decode(_))
+        ));
     }
 
     #[test]
     fn dng_uses_sensor_data_instead_of_embedded_thumbnail() {
         let bytes = include_bytes!("../../../web/tests/fixtures/canon-a410-chdk.dng");
         let inspected = inspect_image_inner(bytes, DeviceLimits::default()).unwrap();
+        assert!(inspected.is_raw);
         assert!(inspected.width > 1_000);
         assert!(inspected.height > 1_000);
         let decoded = decode_standard_image(bytes, 0.1, RawDevelopment::default()).unwrap();
@@ -2834,17 +2847,48 @@ mod tests {
         );
     }
 
+    #[cfg(not(coverage))] // raw_preview is only built outside the coverage harness.
+    #[test]
+    fn mobile_preview_recovers_from_an_unreadable_dng_thumbnail() {
+        let mut bytes = include_bytes!("../../../web/tests/fixtures/canon-a410-chdk.dng").to_vec();
+        const COMPRESSION: u16 = 259;
+        const DEFLATE: u16 = 8;
+        set_root_short(&mut bytes, COMPRESSION, DEFLATE);
+        let source = rawler::rawsource::RawSource::new_from_slice(&bytes);
+        let decoder = rawler::get_decoder(&source).unwrap();
+        assert!(decoder.thumbnail_image(&source, &Default::default()).is_err());
+        let preview = raw_preview(&bytes, 96, false, true, "superpixel").unwrap();
+        let sensor = raw_preview(&bytes, 96, true, true, "superpixel").unwrap();
+        assert_eq!(preview, sensor);
+    }
+
+    #[test]
+    fn broken_sensor_data_is_not_inspected_as_a_tiff_thumbnail() {
+        let bytes = include_bytes!("../../../web/tests/fixtures/canon-a410-chdk.dng");
+        // The fixture's sensor strip begins after the complete 128 x 96 thumbnail.
+        let without_sensor = &bytes[..38_400];
+        assert!(matches!(
+            inspect_image_inner(without_sensor, DeviceLimits::default()),
+            Err(InspectError::Raw(_))
+        ));
+    }
+
     fn set_tiff_orientation(bytes: &mut [u8], orientation: u16) {
+        set_root_short(bytes, 0x0112, orientation);
+    }
+
+    // Fixture TIFF directory access.
+    fn set_root_short(bytes: &mut [u8], tag: u16, value: u16) {
         assert_eq!(&bytes[..2], b"II");
         let ifd = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         let entries = u16::from_le_bytes(bytes[ifd..ifd + 2].try_into().unwrap()) as usize;
         let offset = (0..entries)
             .map(|entry| ifd + 2 + entry * 12)
             .find(|&offset| {
-                u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) == 0x0112
+                u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) == tag
             })
-            .expect("fixture has no TIFF Orientation tag");
-        bytes[offset + 8..offset + 10].copy_from_slice(&orientation.to_le_bytes());
+            .expect("fixture is missing a TIFF tag");
+        bytes[offset + 8..offset + 10].copy_from_slice(&value.to_le_bytes());
     }
 
     #[test]

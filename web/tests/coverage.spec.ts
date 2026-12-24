@@ -96,11 +96,70 @@ test("opens, captures, cancels, and reports failures from the in-app camera", as
   await expect(page.locator("#toast")).toContainText("camera denied");
 });
 
+test("Open photos uses the inspected bytes for mobile RAW and rendered previews", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "iPhone" }));
+  await ready(page);
+  const picker = page.locator("#photo-input");
+  await picker.setInputFiles([
+    { name: "library.jpg", mimeType: "image/jpeg", buffer: readFileSync(new URL("./fixtures/canon-a410-chdk.dng", import.meta.url)) },
+    { name: "rendered.dng", mimeType: "image/x-adobe-dng", buffer: jpeg },
+  ]);
+  await expect(page.locator(".queue-select i")).toHaveText([/MP$/, /MP$/], { timeout: 30_000 });
+  for (const tile of await page.locator(".queue-select").all()) {
+    await tile.click();
+    await expect(page.locator("#export")).toBeEnabled();
+    await page.locator("#preview-image").evaluate((image: HTMLImageElement) => image.decode());
+  }
+});
+
+test("keeps a library RAW editable when refreshing its preview fails", async ({ page }) => {
+  await ready(page);
+  await page.locator("#photo-input").setInputFiles({
+    name: "library.jpg", mimeType: "image/jpeg", buffer: readFileSync(new URL("./fixtures/canon-a410-chdk.dng", import.meta.url)),
+  });
+  await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (request, options) {
+      if (request.type === "preview") {
+        const data = { id: request.id, ok: false, error: "RAW preview failed" };
+        this.dispatchEvent(new MessageEvent("message", { data }));
+        return;
+      }
+      post.call(this, request, options);
+    };
+  });
+  await page.locator("#raw-white-balance").evaluate((select: HTMLSelectElement) => {
+    select.value = "uncorrected";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page.locator("#toast")).toContainText("RAW preview failed");
+  await expect(page.locator("#export")).toBeEnabled();
+  await page.locator("#preview-image").evaluate((image: HTMLImageElement) => image.decode());
+});
+
+test("reports an unreadable picker file before inspection", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => {
+    File.prototype.arrayBuffer = () => Promise.reject(new DOMException("Picker expired", "NotReadableError"));
+  });
+  await page.locator("#photo-input").setInputFiles({ name: "photo.dng", mimeType: "", buffer: jpeg });
+  await expect(page.locator("#preview-meta")).toContainText(/Reading file failed.*NotReadableError/);
+  await expect(page.locator("#preview-image")).toBeHidden();
+  await expect(page.locator("#export")).toBeDisabled();
+});
+
 test("handles invalid images and approves an oversized mobile photo", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "iPhone", configurable: true }));
   await ready(page);
   await page.locator("#photo-input").setInputFiles({ name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("broken") });
-  await expect(page.locator("#preview-meta")).toContainText("unsupported or damaged", { timeout: 60_000 });
+  const message = page.locator("#preview-meta");
+  await expect(message).toContainText(/Inspecting image failed.*image\/jpeg.*unsupported or damaged/, { timeout: 60_000 });
+  await expect(message).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(message).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#preview-image")).toBeHidden();
+  await expect(page.locator("#export")).toBeDisabled();
   await page.locator("#file-input").setInputFiles({ name: "broken.dng", mimeType: "", buffer: Buffer.from("broken") });
   await page.locator(".queue-select").last().click();
   await expect(page.locator("#preview-meta")).toContainText("unsupported or damaged", { timeout: 60_000 });
@@ -109,7 +168,8 @@ test("handles invalid images and approves an oversized mobile photo", async ({ p
     select.value = "uncorrected";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expect(page.locator("#toast")).toContainText(/RAW preview failed|unsupported or damaged/, { timeout: 60_000 });
+  await expect(page.locator(".queue-select i")).toHaveText(["Open failed", "Open failed"]);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   const large = Buffer.from(await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
