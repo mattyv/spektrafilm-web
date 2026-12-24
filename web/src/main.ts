@@ -32,7 +32,7 @@ app.innerHTML = `
   <header class="topbar">
     <a class="brand" href="/" aria-label="Spektra Mobile home"><span class="mark">S</span><span>Spektra <i>Mobile</i></span><small id="product-version">v…</small></a>
     <div class="engine-state" id="engine-state" role="status"><span></span>Starting local engine</div>
-    <div class="top-actions"><label class="quiet add-files">Open more<input id="add-input" type="file" multiple accept="image/*,.dng,.cr2,.cr3,.nef,.nrw,.arw,.raf,.orf,.rw2,.pef,.srw,.x3f,.iiq,.3fr" /></label><button class="quiet" id="undo" type="button" disabled>Undo</button><button class="quiet" id="rotate" type="button" disabled>Rotate</button><button class="quiet" id="reset-view" type="button" disabled>Reset view</button><button class="quiet" id="compare" type="button" disabled>Before / After</button></div>
+    <div class="top-actions"><label class="quiet add-files">Open more<input id="add-input" type="file" multiple accept="image/*,.dng,.cr2,.cr3,.nef,.nrw,.arw,.raf,.orf,.rw2,.pef,.srw,.x3f,.iiq,.3fr" /></label><button class="quiet" id="undo" type="button" disabled>Undo</button><button class="quiet" id="rotate" type="button" disabled>Rotate</button><button class="quiet" id="reset-view" type="button" disabled>Reset view</button><button class="quiet" id="compare" type="button" disabled>Show original</button></div>
   </header>
   <section class="workspace">
     <div class="stage" id="drop-zone">
@@ -238,7 +238,6 @@ const chineseLabels: Record<string, string> = {
   Undo: "復原",
   Rotate: "旋轉",
   "Reset view": "重設檢視",
-  "Before / After": "前後比較",
   "Use photo": "使用照片",
   Cancel: "取消",
   "Pick neutral point": "選取中性點",
@@ -257,11 +256,10 @@ const chineseLabels: Record<string, string> = {
   Save: "儲存",
   Share: "分享",
   Remove: "移除",
-  "Show before": "顯示原圖",
-  "Show after": "顯示效果",
-  "Render after": "渲染效果",
+  "Show original": "顯示原圖",
+  "Show edits": "顯示效果",
+  "Updating…": "更新中…",
   "Rendering preview on CPU…": "正在使用 CPU 渲染預覽…",
-  "Rendering after…": "正在渲染效果…",
   "Automatic safe size": "自動使用安全尺寸",
   "Use safe": "使用安全尺寸",
   Negative: "底片",
@@ -699,6 +697,7 @@ function renderSuperAdvanced() {
       range.addEventListener("input", () => { exact.value = range.value; });
       exact.addEventListener("input", () => { range.value = exact.value; });
       const changeNumber = (input: HTMLInputElement) => {
+        delete input.dataset.editing;
         const next = range.step === "1" ? Math.max(0, Math.round(Number(input.value))) : Number(input.value);
         range.value = exact.value = String(next);
         changed(next);
@@ -982,7 +981,7 @@ function select(id: string) {
 function renderSelected(item: QueueItem) {
   empty.hidden = true;
   preview.hidden = false;
-  const displayedUrl = showingAfter ? item.processedUrl : item.url;
+  const displayedUrl = showingAfter ? item.processedUrl ?? item.retiredProcessedUrl ?? item.url : item.url;
   previewImage.hidden = !displayedUrl;
   previewMeta.classList.toggle("import-error", Boolean(item.error));
   if (displayedUrl) previewImage.src = displayedUrl;
@@ -1022,12 +1021,9 @@ function renderSelected(item: QueueItem) {
     previewMeta.textContent = item.error ?? "Reading image locally…";
   }
   exportButton.disabled = !engineReady || batchRunning || !isProcessable(item);
-  compareButton.disabled = batchRunning || !isProcessable(item);
+  updateComparison(item);
   rotateButton.disabled = batchRunning || !isProcessable(item);
   whiteBalancePicker.disabled = batchRunning || !isProcessable(item);
-  compareButton.textContent = item.processedUrl
-    ? labelText(showingAfter ? "Show before" : "Show after")
-    : labelText("Render after");
   if (!item.processedUrl && isProcessable(item) && !previewRendering) scheduleLivePreview();
 }
 
@@ -1125,8 +1121,9 @@ async function renderInput(item: QueueItem, mode: typeof exportMode, preview: bo
     ? inspection.megapixels * Math.min(1, (desktop ? 2400 : 1200) / longest) ** 2
     : inspection.megapixels;
   let scale = exportScale(inputMegapixels, safeMegapixels);
-  if (preview) {
-    // Cap interactive work without changing the export resolution.
+  // Mobile Reference exports already fit the 1 MP interactive budget.
+  // A second long-edge cap changes grain, blur and other spatial effects.
+  if (preview && (desktop || mode !== "reference")) {
     if (mode === "reference") scale = Math.min(scale, exportScale(inputMegapixels, 1));
     if (inspection.isRaw) scale = Math.min(scale, (desktop ? 2400 : 1200) / longest);
   }
@@ -1166,9 +1163,13 @@ function setExportProgress(value: number, label: string) {
 
 async function renderAfter(item: QueueItem, recipe = recipeForItem(item), mode = exportMode) {
   const engine = engineConfiguration(recipe);
+  // TIFF is not universally displayable. Use the same renderer's lossless
+  // 8-bit PNG for display, and preview JPEG compression at the chosen quality.
+  const format = mode === "fast" || outputDetails(item).format === "jpeg" ? "jpeg" : "png";
+  const quality = mode === "fast" ? 90 : Number(document.querySelector<HTMLInputElement>("#jpeg-quality")!.value);
   const { bytes, scale } = await renderInput(item, mode, true);
-  const output = await askEngine({ type: "process", ...engine, bytes, format: "jpeg", quality: 90, scale, mode, preserveMetadata: item.previewPreservesMetadata === true }, [bytes]);
-  const url = URL.createObjectURL(new Blob([output], { type: "image/jpeg" }));
+  const output = await askEngine({ type: "process", ...engine, bytes, format, quality, scale, mode, preserveMetadata: item.previewPreservesMetadata === true }, [bytes]);
+  const url = URL.createObjectURL(new Blob([output], { type: `image/${format}` }));
   const image = new Image();
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve();
@@ -1194,7 +1195,16 @@ function invalidateProcessedPreviews() {
     item.retiredProcessedUrl ??= item.processedUrl;
     item.processedUrl = undefined;
   }
-  showingAfter = false;
+  showingAfter = true;
+  const selected = queue.find((item) => item.id === selectedId);
+  if (selected) updateComparison(selected);
+}
+
+function updateComparison(item: QueueItem) {
+  compareButton.disabled = batchRunning || !item.processedUrl;
+  compareButton.textContent = item.processedUrl
+    ? labelText(showingAfter ? "Show original" : "Show edits")
+    : labelText("Updating…");
 }
 
 function invalidateStoredResults(items = queue) {
@@ -1433,7 +1443,9 @@ document.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((rang
   });
   range.addEventListener("change", () => {
     delete range.dataset.editing;
-    if (range.id !== "jpeg-quality") {
+    if (range.id === "jpeg-quality") {
+      refreshOutputPreview();
+    } else {
       if (range.id === "temperature" || range.id === "tint") whiteBalanceMode.value = "manual";
       configure();
     }
@@ -1513,22 +1525,10 @@ rotateButton.addEventListener("click", () => {
   scheduleLivePreview();
 });
 
-compareButton.addEventListener("click", async () => {
+compareButton.addEventListener("click", () => {
   const item = queue.find((candidate) => candidate.id === selectedId);
-  if (!item || !isProcessable(item)) return;
-  if (!item.processedUrl) {
-    compareButton.disabled = true;
-    compareButton.textContent = labelText("Rendering after…");
-    try {
-      await configuration;
-      setProcessedPreview(item, await renderAfter(item));
-      showingAfter = true;
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
-    }
-  } else {
-    showingAfter = !showingAfter;
-  }
+  if (!item?.processedUrl) return;
+  showingAfter = !showingAfter;
   renderSelected(item);
 });
 
@@ -1564,7 +1564,6 @@ for (const id of ["raw-white-balance", "raw-demosaic"]) document.querySelector(`
     invalidateStoredResults(rawItems);
     queueConfiguration(currentRecipe());
     invalidateProcessedPreviews();
-    showingAfter = false;
     for (const item of rawItems) {
       const bytes = item.sourceBytes!.slice(0);
       const previewPolicy = rawPreviewPolicy(!desktop, document.querySelector<HTMLSelectElement>("#raw-demosaic")!.value, item.inspection?.megapixels);
@@ -1587,8 +1586,15 @@ for (const id of ["raw-white-balance", "raw-demosaic"]) document.querySelector(`
   }
 });
 
+function refreshOutputPreview() {
+  if (exportMode !== "reference") return;
+  invalidateProcessedPreviews();
+  scheduleLivePreview();
+}
+
 document.querySelector<HTMLSelectElement>("#output-format")!.addEventListener("change", (event) => {
   invalidateStoredResults();
+  refreshOutputPreview();
   document.querySelector<HTMLElement>("#quality-label")!.hidden = (event.currentTarget as HTMLSelectElement).value !== "jpeg";
 });
 
@@ -1652,10 +1658,22 @@ document.querySelector<HTMLInputElement>("#import-recipe")!.addEventListener("ch
   }
 });
 
+// Some touch and keyboard edits emit input without a final change. Use the
+// same change handlers for those edits, including dynamically created sliders.
+let editTimer = 0;
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || !input.matches('input[type="range"], #super-advanced input[type="number"]')) return;
+  input.dataset.editing = "true";
+  window.clearTimeout(editTimer);
+  editTimer = window.setTimeout(commitPendingControls, 200);
+});
+
 function commitPendingControls() {
-  // A slider may have emitted input without change. Otherwise keep the
-  // displayed recipe and processed preview intact when saving.
-  if (document.querySelector('input[type="range"][data-editing]')) configure();
+  window.clearTimeout(editTimer);
+  for (const input of document.querySelectorAll<HTMLInputElement>("input[data-editing]")) {
+    if (input.value !== "") input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 }
 
 exportButton.addEventListener("click", async () => {

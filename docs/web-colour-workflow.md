@@ -18,7 +18,7 @@ SpektraFilm models scene light passing through film, print paper, and a scanner.
 | Standard image decode | Assume encoded sRGB, decode its transfer curve, then supply linear sRGB to the simulator. |
 | RAW decode | Apply black and white levels, demosaic, crop, camera white balance, and the camera matrix; output linear sRGB. |
 | Simulation | Linear sRGB → film → optional print → scan. |
-| Preview | Process a reduced image with the selected renderer. If WebGPU is unavailable, the app automatically uses Reference Quality on the CPU for both previews and exports. |
+| Preview | Edits render automatically. Use **Show original** and **Show edits** to compare the two views. If WebGPU is unavailable, the app automatically uses Reference Quality on the CPU for both previews and exports. |
 | Reference export | On phones, process up to 1 MP locally using the bounded preview for standard photos and the original file for RAW. Encode and tag the selected output colour space. |
 
 The browser adapter always declares linear sRGB input because both of its current decoders produce linear sRGB. Imported recipes cannot override that decoder contract.
@@ -30,7 +30,7 @@ The following items now match the documented reference contract:
 - the simulation receives linear pixels with matching primaries;
 - RAW and standard-image input do not receive a second transfer-function decode;
 - sensor-linear RAW previews receive an sRGB display encoding before JPEG storage;
-- the processed RAW preview and export both start from the original sensor data. Only the Before view and queue may show the embedded camera thumbnail;
+- the processed RAW preview and export both start from the original sensor data. Only **Show original** and the queue may show the embedded camera thumbnail;
 - output transfer functions and ICC profiles match the selected output colour space;
 - RAW auto-orientation and exported orientation metadata are normalized;
 - RAW processing does not apply an automatic brightness lift before the simulation.
@@ -40,8 +40,12 @@ Known limits:
 - the browser assumes sRGB for standard images and does not yet transform arbitrary embedded input ICC profiles;
 - the RAW UI currently exposes as-shot and uncorrected white balance, while the Python reference also offers daylight, tungsten, and custom chromatic adaptation;
 - Rawler uses a camera colour matrix but does not implement the reference importer’s LibRaw-to-linear-ACES route or the complete DNG profile pipeline, including every ForwardMatrix, HueSatMap, and baseline-exposure behavior;
-- preview size limits and JPEG compression can cause small differences in texture compared with a 16-bit TIFF;
+- on phones, Reference uses the same input and scale for preview and export. JPEG previews use the selected quality. TIFF previews use an 8-bit PNG, so the downloaded TIFF retains finer tonal steps. Fast GPU and desktop previews may render at a lower resolution than the export;
 - spectral reconstruction of skin is an active upstream research area, so correctly prepared input can still show stock-dependent skin hue shifts.
+
+## Checking mobile Reference previews
+
+With a production build served on port 4173 and Playwright WebKit installed, run `node scripts/check-reference.mjs` from `web/`. Set `SPEKTRAFILM_E2E_BASE_URL` to use another local preview. The script discovers the sliders, changes each one on a small RAW sample and a JPEG, and compares the displayed pixels with the downloaded RGB16 TIFF at 8-bit precision. For the JPEG quality slider it compares the encoded files directly. The test checks agreement at a representative position for each slider. An effect can be subtle or invisible on a given image.
 
 ## Sources
 

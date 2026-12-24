@@ -32,7 +32,7 @@ test("renders every film and print-stock pair plus every scan and colour option"
   await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles({ name: "tone-ramp.png", mimeType: "image/png", buffer: await toneRamp(page) });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator(".controls > details > summary").click();
 
   const films = await page.locator("#film-stock option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));

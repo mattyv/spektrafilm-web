@@ -133,9 +133,7 @@ test("develops a sharp desktop DNG preview with working live controls", async ({
 
   const before = await displayedImage(page);
   await page.getByRole("button", { name: "Fast GPU", exact: true }).click();
-  const compare = page.locator("#compare");
-  if (await compare.textContent() !== "Show before") await compare.click();
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await expect.poll(() => page.locator("#preview-image").getAttribute("src")).not.toBe(before.src);
   const firstAfter = await displayedImage(page);
   expect(firstAfter.hash).not.toBe(before.hash);
@@ -144,12 +142,12 @@ test("develops a sharp desktop DNG preview with working live controls", async ({
   const referenceAfter = await displayedImage(page);
   await page.getByRole("button", { name: "Fast GPU", exact: true }).click();
   await expect.poll(() => page.locator("#preview-image").getAttribute("src"), { timeout: 3 * 60_000 }).not.toBe(referenceAfter.src);
-  await page.getByRole("button", { name: "Show before" }).click();
+  await page.getByRole("button", { name: "Show original" }).click();
   await expect(page.locator("#preview-image")).toHaveAttribute("src", before.src);
   expect((await displayedImage(page)).hash).toBe(before.hash);
 
   await page.locator("#exposure").fill("2");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await expect.poll(async () => {
     const exposed = await displayedImage(page);
     return exposed.src !== before.src && exposed.src !== firstAfter.src && Math.abs(exposed.light - firstAfter.light) > 8;
@@ -168,7 +166,7 @@ for (const control of ["Blacks", "Shadows", "Highlights", "Whites"] as const) {
     await page.goto("/");
     await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
     await page.locator("#file-input").setInputFiles(dng);
-    await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+    await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
     await page.getByRole("button", { name: mode, exact: true }).click();
     await page.locator(".controls > details > summary").click();
 
@@ -208,7 +206,7 @@ test("exports the safely resized Leica DNG with extreme tones as Reference TIFF"
   await expect(safeSize).toBeVisible();
   await safeSize.click();
   await expect(page.locator("#preview-meta")).toContainText("Approved");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const initialAfter = await page.locator("#preview-image").getAttribute("src");
   await page.getByRole("button", { name: "Reference Quality", exact: true }).click();
   const referenceMegapixels = browserName === "webkit" ? 1 : 4;
@@ -256,7 +254,7 @@ test("loads a photo-library image and the CC0 DNG on an iPhone budget", async ({
   await page.locator(".queue-select").nth(1).click();
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 60_000 });
   await expect(page.locator("#export")).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const baseline = await displayedImage(page);
   expect(Math.max(baseline.width, baseline.height)).toBeGreaterThanOrEqual(1_200);
   await page.locator("#exposure").fill("2");
@@ -329,7 +327,7 @@ test("auto-rotates portrait DNG pixels and exports them once", async ({ page }) 
   }).toBe(true);
 
   await page.getByRole("button", { name: "Fast GPU", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const rendered = await displayedImage(page);
   expect(rendered.height).toBeGreaterThan(rendered.width);
 
@@ -349,7 +347,7 @@ test("renders and exports B&W paper with Fast GPU", async ({ page }) => {
   await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
   await page.getByRole("button", { name: "Fast GPU", exact: true }).click();
   await page.locator("#print-stock").selectOption("kodak_2302");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator("#output-format").selectOption("jpeg");
   const pending = page.waitForEvent("download");
   await page.locator("#export").click();

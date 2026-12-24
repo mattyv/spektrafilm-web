@@ -17,7 +17,7 @@ test("previews and exports with Reference when WebGPU is missing", async ({ page
   await expect(page.locator('[data-mode="reference"]')).toHaveAttribute("aria-pressed", "true");
   await page.locator("#photo-input").setInputFiles({ name: "cpu.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator("#preview-status")).toContainText("Rendering preview on CPU", { timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 60_000 });
   const download = page.waitForEvent("download");
   await page.locator("#export").click();
   expect(await (await download).failure()).toBeNull();
@@ -32,12 +32,13 @@ test("reports worker startup failures", async ({ page }) => {
   await expect(page.locator("#toast")).toContainText("still starting");
 });
 
-test("renders after immediately when comparison beats the preview debounce", async ({ page }) => {
+test("renders automatically and toggles the original without reprocessing", async ({ page }) => {
   await ready(page);
   await page.locator("#photo-input").setInputFiles({ name: "compare.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator("#compare")).toBeEnabled({ timeout: 60_000 });
   await page.locator("#compare").click();
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Show edits" }).click();
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 60_000 });
 });
 
 test("stops exports immediately after a worker message failure", async ({ page }) => {
@@ -187,7 +188,7 @@ test("handles invalid images and approves an oversized Android photo", async ({ 
   await page.waitForTimeout(500);
   await approve.click();
   await expect(page.locator("#preview-meta")).toContainText("Approved");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
 });
 
 test("exports a Reference JPEG from the mobile preview source", async ({ page }) => {
@@ -444,7 +445,6 @@ test("recovers from preview, export, and batch failures", async ({ page }) => {
   await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
   await page.locator("#exposure").fill("1");
   await page.evaluate(() => Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:broken" }));
-  await page.getByRole("button", { name: "Render after" }).click();
   await expect(page.locator("#toast")).toContainText("Processed preview could not be loaded", { timeout: 60_000 });
 });
 

@@ -93,7 +93,7 @@ test("renders Kodachrome without print in both Reference preview and export", as
   test.setTimeout(5 * 60_000);
   await ready(page);
   await page.locator("#file-input").setInputFiles({ name: "preview-parity.jpg", mimeType: "image/jpeg", buffer: card });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.getByRole("button", { name: "Reference Quality", exact: true }).click();
   await page.locator("#film-stock").selectOption("kodak_ektachrome_100");
   await page.locator("#print-stock").selectOption("none");
@@ -202,7 +202,7 @@ test("switches the main screen to Traditional Chinese and remembers the choice",
   ]) await expect(page.locator(`#${id}`)).toHaveText(text);
   await page.locator("#photo-input").setInputFiles({ name: "中文按鈕.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator(".queue-discard")).toHaveText("移除");
-  await expect(page.locator("#compare")).toHaveText(/渲染效果|顯示原圖/, { timeout: 60_000 });
+  await expect(page.locator("#compare")).toHaveText(/更新中|顯示原圖/, { timeout: 60_000 });
   await page.locator("#export-queue").click();
   await expect(page.locator(".queue-save").first()).toHaveText("儲存", { timeout: 60_000 });
   await page.reload();
@@ -426,7 +426,7 @@ test("renders a decodable live preview after an adjustment", async ({ page }) =>
   await expect(page.locator("#temperature,#tint,#contrast,#highlights,#shadows,#whites,#blacks,#saturation,#vibrance,#clarity,#dehaze,#print-exposure,#print-contrast,#halation-size,#scatter,#scatter-size,#halation-highlight-boost,#straighten,#crop-aspect,#crop-scale,#crop-x,#crop-y,#border,#vignette-amount,#vignette-midpoint,#vignette-roundness,#vignette-feather,#vignette-highlights")).toHaveCount(28);
   await page.locator("#file-input").setInputFiles({ name: "preview.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator(".controls > details > summary").click();
 
   const expectPreviewUpdate = async (name: string, change: () => Promise<unknown>) => {
@@ -479,7 +479,7 @@ test("renders a decodable live preview after an adjustment", async ({ page }) =>
 test("re-renders None and restores the selected print stock", async ({ page }) => {
   await ready(page);
   await page.locator("#file-input").setInputFiles({ name: "preview.jpg", mimeType: "image/jpeg", buffer: jpeg });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const printed = await displayedImage(page);
   await page.locator("#print-stock").selectOption("none");
   await expect.poll(() => displayedImage(page).then((image) => image.hash), { timeout: 3 * 60_000 }).not.toBe(printed.hash);
@@ -511,7 +511,7 @@ test("keeps camera metadata orientation in the rendered preview", async ({ page 
   await page.locator("#photo-input").setInputFiles({
     name: "portrait.jpg", mimeType: "image/jpeg", buffer: await portraitMetadataJpeg(page),
   });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const rendered = await displayedImage(page);
   expect(rendered.height).toBeGreaterThan(rendered.width);
 });
@@ -527,7 +527,7 @@ test("samples a neutral point to set white balance and rerender", async ({ page 
     return [...new Uint8Array(await (await fetch(canvas.toDataURL("image/jpeg"))).arrayBuffer())];
   }));
   await page.locator("#photo-input").setInputFiles({ name: "white-balance.jpg", mimeType: "image/jpeg", buffer: sample });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const before = await displayedImage(page);
   await page.locator(".controls > details > summary").click();
   await expect(page.locator("#white-balance-mode option")).toHaveText(["As Shot", "Auto", "Pick neutral point", "Manual"]);
@@ -758,7 +758,7 @@ test("refuses a saved recipe with an unknown settings key without stranding the 
   await ready(page);
   await page.locator("#file-input").setInputFiles({ name: "poisoned-recipe.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator(".controls > details > summary").click();
 
   await page.locator("#recipe-name").fill("Poisoned recipe");

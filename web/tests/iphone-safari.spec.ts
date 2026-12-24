@@ -100,6 +100,43 @@ test("fits the iPhone Safari viewport and exposes distinct photo and RAW filters
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
 });
 
+test("automatically previews unfinished slider edits and toggles the original on iPhone", async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
+  await page.locator('[data-mode="reference"]').click();
+  await page.locator("#output-format").selectOption("png");
+  await page.locator("#photo-input").setInputFiles(fileURLToPath(new URL("../public/icon.jpg", import.meta.url)));
+  const compare = page.locator("#compare");
+  const image = page.locator("#preview-image");
+  await expect(compare).toHaveText("Show original", { timeout: 60_000 });
+  await expect(compare).toBeInViewport({ ratio: 1 });
+  const first = await image.getAttribute("src");
+  await compare.tap();
+  const original = await image.getAttribute("src");
+  expect(original).not.toBe(first);
+  await expect(compare).toHaveText("Show edits");
+  await compare.tap();
+  await expect(image).toHaveAttribute("src", first!);
+  await compare.tap();
+
+  for (const selector of ["#exposure", 'input[type=range][data-setting="film_render.density_curve_gamma"]']) {
+    const previous = await image.getAttribute("src");
+    await page.locator(selector).evaluate((input: HTMLInputElement) => {
+      input.value = "1.4";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect(image).not.toHaveAttribute("src", previous!, { timeout: 60_000 });
+    await expect(compare).toHaveText("Show original");
+    await expect(image).not.toHaveAttribute("src", original!);
+  }
+
+  const displayed = await image.evaluate(async (img: HTMLImageElement) =>
+    [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
+  const download = page.waitForEvent("download");
+  await page.locator("#export").click();
+  expect(readFileSync(await (await download).path() as string).equals(Buffer.from(displayed))).toBe(true);
+});
+
 test("double-taps a slider to reset it on iPhone", async ({ page }) => {
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const exposure = page.locator("#exposure");
@@ -115,7 +152,7 @@ for (const control of ["blacks", "shadows", "highlights", "whites"] as const) {
     test.setTimeout(10 * 60_000);
     await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
     await page.locator("#file-input").setInputFiles(dng);
-    await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+    await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
     await page.getByRole("button", { name: "Reference Quality", exact: true }).click();
     await page.locator(".controls > details > summary").click();
     const render = async (value: number) => {
@@ -143,12 +180,13 @@ test("Open photos previews and exports an extensionless RAW with the available r
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const mode = await page.locator('[data-mode="fast"]').isEnabled() ? "fast" : "reference";
   await expect(page.locator(`[data-mode="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#output-format").selectOption("jpeg");
   await page.locator("#photo-input").setInputFiles({
     name: "library-item", mimeType: "", buffer: readFileSync(dng),
   });
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 30_000 });
   await page.locator(".queue-select img").evaluate((image: HTMLImageElement) => image.decode());
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const after = await page.locator("#preview-image").getAttribute("src") as string;
   const preview = await thumbnail(page, after);
   // WebKit can display some DNGs natively. Verify the RAW path retained the
@@ -156,7 +194,6 @@ test("Open photos previews and exports an extensionless RAW with the available r
   await page.evaluate(() => {
     File.prototype.arrayBuffer = () => Promise.reject(new DOMException("Picker expired", "NotReadableError"));
   });
-  await page.locator("#output-format").selectOption("jpeg");
   const download = page.waitForEvent("download");
   await page.locator("#export").click();
   const saved = await download;
@@ -174,17 +211,17 @@ test("renders a mobile DNG after switching print off and back on", async ({ page
   await page.locator("#file-input").setInputFiles({ name: "mobile.dng", mimeType: "image/x-adobe-dng", buffer: readFileSync(dng) });
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 60_000 });
   await expect(page.getByRole("button", { name: /^Use safe/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator("#raw-white-balance").evaluate((select: HTMLSelectElement) => {
     select.value = "uncorrected";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await expect(page.locator("#toast")).not.toContainText(/unreachable/i);
   await page.locator("#print-stock").selectOption("none");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await expect(page.locator("#toast")).not.toContainText(/unreachable/i);
   await page.locator("#print-stock").selectOption("kodak_portra_endura");
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   await expect(page.locator("#preview-image")).toBeVisible();
 });
 
@@ -214,12 +251,12 @@ test("applies Auto white balance to a large RAW without a second image decode", 
   await expect(page.locator("#preview-meta")).toContainText("Automatic safe size", { timeout: 60_000 });
   await expect(page.getByRole("button", { name: /^Use safe/ })).toHaveCount(0);
   await expect(page.locator("#export")).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const previous = await page.locator("#preview-image").getAttribute("src");
   await page.locator(".controls > details > summary").click();
   await page.locator("#white-balance-mode").selectOption("auto");
   await expect.poll(() => page.locator("#preview-image").getAttribute("src"), { timeout: 3 * 60_000 }).not.toBe(previous);
-  expect(await page.locator("#preview-image").evaluate((image: HTMLImageElement) => Math.max(image.naturalWidth, image.naturalHeight))).toBeLessThanOrEqual(1200);
+  expect(await page.locator("#preview-image").evaluate((image: HTMLImageElement) => image.naturalWidth * image.naturalHeight)).toBeLessThanOrEqual(1_002_000);
   const whiteBalanced = await page.locator("#preview-image").getAttribute("src");
   await page.locator("#exposure").evaluate((slider: HTMLInputElement) => {
     for (const value of ["-1", "-.5", "0", ".5", "1"]) {
@@ -248,7 +285,7 @@ test("bounds a large photo before repeated iPhone slider previews", async ({ pag
     return [...new Uint8Array(await blob.arrayBuffer())];
   });
   await page.locator("#photo-input").setInputFiles({ name: "large.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg) });
-  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   expect(await page.locator("#preview-image").evaluate((image: HTMLImageElement) => Math.max(image.naturalWidth, image.naturalHeight))).toBeLessThanOrEqual(1200);
   const previous = await page.locator("#preview-image").getAttribute("src");
   await page.locator("#contrast").evaluate((slider: HTMLInputElement) => {
