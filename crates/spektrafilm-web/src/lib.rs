@@ -2755,6 +2755,14 @@ mod tests {
     }
 
     #[test]
+    fn unknown_picker_bytes_report_an_image_error() {
+        assert!(matches!(
+            inspect_image_inner(b"broken", DeviceLimits::default()),
+            Err(InspectError::Decode(_))
+        ));
+    }
+
+    #[test]
     fn dng_uses_sensor_data_instead_of_embedded_thumbnail() {
         let bytes = include_bytes!("../../../web/tests/fixtures/canon-a410-chdk.dng");
         let inspected = inspect_image_inner(bytes, DeviceLimits::default()).unwrap();
@@ -2839,6 +2847,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(coverage))] // raw_preview is only built outside the coverage harness.
     #[test]
     fn mobile_preview_recovers_from_an_unreadable_dng_thumbnail() {
         let mut bytes = include_bytes!("../../../web/tests/fixtures/canon-a410-chdk.dng").to_vec();
