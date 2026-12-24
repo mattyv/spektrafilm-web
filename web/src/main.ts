@@ -12,7 +12,7 @@ type QueueItem = {
   url: string;
   inspection?: Inspection;
   error?: string;
-  approvedScale?: number;
+  safeSizeApproved?: boolean;
   processedUrl?: string;
   retiredProcessedUrl?: string;
   result?: { storedAs: string; downloadAs: string; mime: string };
@@ -262,6 +262,7 @@ const chineseLabels: Record<string, string> = {
   "Render after": "渲染效果",
   "Rendering preview on CPU…": "正在使用 CPU 渲染預覽…",
   "Rendering after…": "正在渲染效果…",
+  "Automatic safe size": "自動使用安全尺寸",
   "Use safe": "使用安全尺寸",
   Negative: "底片",
   "Film stock": "底片種類",
@@ -468,6 +469,7 @@ let pickingWhiteBalance = false;
 let exportActivityTimer = 0;
 const viewPointers = new Map<number, { x: number; y: number }>();
 let viewGesture = { distance: 0, centerX: 0, centerY: 0, zoom: 1, panX: 0, panY: 0 };
+const iphone = /iPhone/i.test(navigator.userAgent);
 const desktop = !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const electron = /SpektraElectron/i.test(navigator.userAgent);
 const webkit = isWebKitUserAgent(navigator.userAgent);
@@ -999,17 +1001,17 @@ function renderSelected(item: QueueItem) {
     message.textContent = electron
       ? `${size} · Desktop app · full resolution`
       : item.inspection.requiresResize
-      ? item.approvedScale
-        ? `${size} · Approved · ${gpuAvailable ? `Fast ${fastSafe.toFixed(1)} MP · ` : ""}Reference ${referenceSafe.toFixed(1)} MP`
+      ? !needsSizeChoice(item)
+        ? `${size} · ${iphone ? labelText("Automatic safe size") : "Approved"} · ${gpuAvailable ? `Fast ${fastSafe.toFixed(1)} MP · ` : ""}Reference ${referenceSafe.toFixed(1)} MP`
         : `${size} · Size choice required for this device`
       : `${size} · Safe to process locally`;
     previewMeta.append(message);
-    if (!electron && item.inspection.requiresResize && !item.approvedScale) {
+    if (needsSizeChoice(item)) {
       const approve = document.createElement("button");
       approve.type = "button";
       approve.textContent = `${labelText("Use safe")} ${selectedSafe.toFixed(1)} MP`;
       approve.addEventListener("click", () => {
-        item.approvedScale = Math.sqrt(selectedSafe / item.inspection!.megapixels);
+        item.safeSizeApproved = true;
         renderSelected(item);
         renderQueue();
       });
@@ -1044,7 +1046,7 @@ function renderQueue() {
     const name = document.createElement("span");
     name.textContent = item.file.name;
     const status = document.createElement("i");
-    status.textContent = item.saved ? "Saved" : item.result ? "Ready to save" : item.inspection?.requiresResize && !electron && !item.approvedScale ? "Choose output size" : item.inspection ? `${item.inspection.megapixels.toFixed(1)} MP` : item.error ? "Open failed" : "Reading…";
+    status.textContent = item.saved ? "Saved" : item.result ? "Ready to save" : needsSizeChoice(item) ? "Choose output size" : item.inspection ? `${item.inspection.megapixels.toFixed(1)} MP` : item.error ? "Open failed" : "Reading…";
     choose.append(thumbnail, name, status);
     choose.addEventListener("click", () => select(item.id));
     card.append(choose);
@@ -1086,8 +1088,13 @@ function renderQueue() {
   renderLightroom();
 }
 
+// renderInput calculates the safe scale for the current renderer at processing time.
+function needsSizeChoice(item: QueueItem) {
+  return item.inspection?.requiresResize && !electron && !iphone && !item.safeSizeApproved;
+}
+
 function isProcessable(item: QueueItem) {
-  return Boolean(item.inspection && (electron || !item.inspection.requiresResize || item.approvedScale));
+  return Boolean(item.inspection && !needsSizeChoice(item));
 }
 
 function outputDetails(item: QueueItem) {

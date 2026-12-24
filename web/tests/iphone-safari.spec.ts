@@ -173,8 +173,7 @@ test("renders a mobile DNG after switching print off and back on", async ({ page
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles({ name: "mobile.dng", mimeType: "image/x-adobe-dng", buffer: readFileSync(dng) });
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 60_000 });
-  const safeSize = page.getByRole("button", { name: /^Use safe/ });
-  if (await safeSize.isVisible()) await safeSize.click();
+  await expect(page.getByRole("button", { name: /^Use safe/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
   await page.locator("#raw-white-balance").evaluate((select: HTMLSelectElement) => {
     select.value = "uncorrected";
@@ -189,11 +188,32 @@ test("renders a mobile DNG after switching print off and back on", async ({ page
   await expect(page.locator("#preview-image")).toBeVisible();
 });
 
+test("automatically sizes oversized iPhone photos throughout the queue", async ({ page }) => {
+  test.setTimeout(120_000);
+  await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
+  const buffer = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4000;
+    canvas.height = 3000;
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), "image/jpeg"));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  }));
+  await page.locator("#photo-input").setInputFiles(["one.jpg", "two.jpg"].map(name => ({ name, mimeType: "image/jpeg", buffer })));
+  await expect(page.locator(".queue-select i")).toHaveText(["12.0 MP", "12.0 MP"], { timeout: 60_000 });
+  await expect(page.locator("#export-queue")).toBeEnabled();
+  await page.locator(".queue-select").last().click();
+  await expect(page.locator("#preview-meta")).toContainText("Automatic safe size");
+  await expect(page.locator("#preview-meta button")).toHaveCount(0);
+  await expect(page.locator("#export")).toBeEnabled();
+});
+
 test("applies Auto white balance to a large RAW without a second image decode", async ({ page }) => {
   test.setTimeout(10 * 60_000);
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles(leicaDng);
-  await page.getByRole("button", { name: /^Use safe/ }).click();
+  await expect(page.locator("#preview-meta")).toContainText("Automatic safe size", { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Use safe/ })).toHaveCount(0);
+  await expect(page.locator("#export")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
   const previous = await page.locator("#preview-image").getAttribute("src");
   await page.locator(".controls > details > summary").click();
@@ -260,7 +280,9 @@ test("keeps every Leica renderer and output format inside the iPhone memory budg
   test.setTimeout(30 * 60_000);
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles(leicaDng);
-  await page.getByRole("button", { name: /^Use safe/ }).click();
+  await expect(page.locator("#preview-meta")).toContainText("Automatic safe size", { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Use safe/ })).toHaveCount(0);
+  await expect(page.locator("#export")).toBeEnabled();
   const fast = await page.locator('[data-mode="fast"]').isEnabled();
   await expect(page.locator("#preview-meta")).toContainText(fast ? "Fast 2.0 MP · Reference 1.0 MP" : "Reference 1.0 MP");
 

@@ -149,9 +149,9 @@ test("reports an unreadable picker file before inspection", async ({ page }) => 
   await expect(page.locator("#export")).toBeDisabled();
 });
 
-test("handles invalid images and approves an oversized mobile photo", async ({ page }) => {
+test("handles invalid images and approves an oversized Android photo", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "iPhone", configurable: true }));
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "Android", configurable: true }));
   await ready(page);
   await page.locator("#photo-input").setInputFiles({ name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("broken") });
   const message = page.locator("#preview-meta");
