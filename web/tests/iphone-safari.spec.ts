@@ -139,7 +139,7 @@ test("Open photos accepts rendered bytes with a RAW filename", async ({ page }) 
 });
 
 test("Open photos previews and exports an extensionless RAW with the available renderer", async ({ page }) => {
-  test.setTimeout(3 * 60_000);
+  test.setTimeout(6 * 60_000);
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const mode = await page.locator('[data-mode="fast"]').isEnabled() ? "fast" : "reference";
   await expect(page.locator(`[data-mode="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
@@ -147,9 +147,10 @@ test("Open photos previews and exports an extensionless RAW with the available r
     name: "library-item", mimeType: "", buffer: readFileSync(dng),
   });
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 30_000 });
-  const thumbnail = page.locator(".queue-select img");
-  await thumbnail.evaluate((image: HTMLImageElement) => image.decode());
-  await expect(page.locator("#preview-image")).toBeVisible();
+  await page.locator(".queue-select img").evaluate((image: HTMLImageElement) => image.decode());
+  await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
+  const after = await page.locator("#preview-image").getAttribute("src") as string;
+  const preview = await thumbnail(page, after);
   // WebKit can display some DNGs natively. Verify the RAW path retained the
   // original bytes even when the picker can no longer supply them.
   await page.evaluate(() => {
@@ -158,7 +159,13 @@ test("Open photos previews and exports an extensionless RAW with the available r
   await page.locator("#output-format").selectOption("jpeg");
   const download = page.waitForEvent("download");
   await page.locator("#export").click();
-  expect((await download).suggestedFilename()).toMatch(/\.jpg$/);
+  const saved = await download;
+  expect(saved.suggestedFilename()).toMatch(/\.jpg$/);
+  const jpeg = readFileSync(await saved.path() as string);
+  const exported = await thumbnail(page, `data:image/jpeg;base64,${jpeg.toString("base64")}`);
+  const meanError = preview.reduce((sum, value, i) => sum + Math.abs(value - exported[i]), 0) / preview.length;
+  expect(meanError).toBeLessThan(3);
+  await expect(page.locator("#preview-image")).toHaveAttribute("src", after);
 });
 
 test("renders a mobile DNG after switching print off and back on", async ({ page }) => {

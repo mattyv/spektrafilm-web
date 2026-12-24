@@ -1104,24 +1104,38 @@ function readSource(item: QueueItem) {
   return item.sourceBytes ? Promise.resolve(item.sourceBytes.slice(0)) : item.file.arrayBuffer();
 }
 
+async function renderInput(item: QueueItem, mode: typeof exportMode, preview: boolean) {
+  const inspection = item.inspection!;
+  // A RAW thumbnail can be a camera-rendered JPEG. Only use it for Before
+  // and the queue. After must develop the same sensor data as the export.
+  const previewSource = !inspection.isRaw && (preview || (!desktop && mode === "reference"));
+  const bytes = previewSource ? await (await fetch(item.url)).arrayBuffer() : await readSource(item);
+  const storageSafeMegapixels = 128 * 1024 * 1024 / 12 / 1_000_000;
+  const rawSafeMegapixels = inspection.isRaw && inspection.megapixels > 24 ? inspection.megapixels / 4 : storageSafeMegapixels;
+  const safeMegapixels = safeExportMegapixels(!desktop, mode, inspection.maximumSafeMegapixels, Math.min(storageSafeMegapixels, rawSafeMegapixels), webkit, electron);
+  const longest = Math.max(inspection.width, inspection.height);
+  const inputMegapixels = previewSource
+    ? inspection.megapixels * Math.min(1, (desktop ? 2400 : 1200) / longest) ** 2
+    : inspection.megapixels;
+  let scale = exportScale(inputMegapixels, safeMegapixels);
+  if (preview) {
+    // Cap interactive work without changing the export resolution.
+    if (mode === "reference") scale = Math.min(scale, exportScale(inputMegapixels, 1));
+    if (inspection.isRaw) scale = Math.min(scale, (desktop ? 2400 : 1200) / longest);
+  }
+  return { bytes, scale };
+}
+
 async function processItem(item: QueueItem, progress: (value: number, label: string) => void = () => {}, recipe = recipeForItem(item)) {
   const engine = engineConfiguration(recipe);
   progress(10, "Preparing image…");
   const details = outputDetails(item);
-  const previewSource = !desktop && exportMode === "reference" && !item.inspection?.isRaw;
-  const bytes = previewSource ? await (await fetch(item.url)).arrayBuffer() : await readSource(item);
+  const mode = exportMode;
+  const { bytes, scale } = await renderInput(item, mode, false);
   progress(20, "Loading pixels…");
-  const storageSafeMegapixels = 128 * 1024 * 1024 / 12 / 1_000_000;
-  const rawSafeMegapixels = item.inspection?.isRaw && item.inspection!.megapixels > 24 ? item.inspection!.megapixels / 4 : storageSafeMegapixels;
-  const safeMegapixels = safeExportMegapixels(!desktop, exportMode, item.inspection!.maximumSafeMegapixels, Math.min(storageSafeMegapixels, rawSafeMegapixels), webkit, electron);
-  const longest = Math.max(item.inspection!.width, item.inspection!.height);
-  const inputMegapixels = previewSource
-    ? item.inspection!.megapixels * Math.min(1, 1200 / longest) ** 2
-    : item.inspection!.megapixels;
-  const scale = exportScale(inputMegapixels, safeMegapixels);
   const quality = Number(document.querySelector<HTMLInputElement>("#jpeg-quality")!.value);
   progress(25, "Processing full pipeline…");
-  const output = await askEngine({ type: "process", ...engine, bytes, format: details.format, quality, scale, mode: exportMode, rotation: item.rotation }, [bytes]);
+  const output = await askEngine({ type: "process", ...engine, bytes, format: details.format, quality, scale, mode, rotation: item.rotation }, [bytes]);
   progress(90, "Encoding output…");
   return { ...details, bytes: output.buffer };
 }
@@ -1145,11 +1159,7 @@ function setExportProgress(value: number, label: string) {
 
 async function renderAfter(item: QueueItem, recipe = recipeForItem(item), mode = exportMode) {
   const engine = engineConfiguration(recipe);
-  const bytes = await (await fetch(item.url)).arrayBuffer();
-  const longest = Math.max(item.inspection?.width ?? 0, item.inspection?.height ?? 0);
-  const previewInputScale = longest ? Math.min(1, (desktop ? 2400 : 1200) / longest) : 1;
-  const previewMegapixels = (item.inspection?.megapixels ?? 1) * previewInputScale ** 2;
-  const scale = mode === "reference" ? Math.min(1, Math.sqrt(1 / previewMegapixels)) : 1;
+  const { bytes, scale } = await renderInput(item, mode, true);
   const output = await askEngine({ type: "process", ...engine, bytes, format: "jpeg", quality: 90, scale, mode, preserveMetadata: item.previewPreservesMetadata === true }, [bytes]);
   const url = URL.createObjectURL(new Blob([output], { type: "image/jpeg" }));
   const image = new Image();
@@ -1635,11 +1645,17 @@ document.querySelector<HTMLInputElement>("#import-recipe")!.addEventListener("ch
   }
 });
 
+function commitPendingControls() {
+  // A slider may have emitted input without change. Otherwise keep the
+  // displayed recipe and processed preview intact when saving.
+  if (document.querySelector('input[type="range"][data-editing]')) configure();
+}
+
 exportButton.addEventListener("click", async () => {
   const item = queue.find((candidate) => candidate.id === selectedId);
   if (!item) return;
-  configure();
-  const recipe = currentRecipe();
+  commitPendingControls();
+  const recipe = recipeForItem(item);
   window.clearTimeout(previewTimer);
   exportButton.disabled = true;
   cancelExportButton.hidden = false;
@@ -1694,7 +1710,7 @@ cancelBatchButton.addEventListener("click", () => {
 exportQueueButton.addEventListener("click", async () => {
   const items = queue.filter(isProcessable);
   if (!items.length) return;
-  configure();
+  commitPendingControls();
   window.clearTimeout(previewTimer);
   batchRunning = true;
   setEditingDisabled(true);
