@@ -102,6 +102,32 @@ test("Open photos uses the inspected bytes for mobile RAW and rendered previews"
   }
 });
 
+test("keeps a library RAW editable when refreshing its preview fails", async ({ page }) => {
+  await ready(page);
+  await page.locator("#photo-input").setInputFiles({
+    name: "library.jpg", mimeType: "image/jpeg", buffer: readFileSync(new URL("./fixtures/canon-a410-chdk.dng", import.meta.url)),
+  });
+  await expect(page.locator("#export")).toBeEnabled({ timeout: 60_000 });
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (request, options) {
+      if (request.type === "preview") {
+        const data = { id: request.id, ok: false, error: "RAW preview failed" };
+        this.dispatchEvent(new MessageEvent("message", { data }));
+        return;
+      }
+      post.call(this, request, options);
+    };
+  });
+  await page.locator("#raw-white-balance").evaluate((select: HTMLSelectElement) => {
+    select.value = "uncorrected";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page.locator("#toast")).toContainText("RAW preview failed");
+  await expect(page.locator("#export")).toBeEnabled();
+  await page.locator("#preview-image").evaluate((image: HTMLImageElement) => image.decode());
+});
+
 test("reports an unreadable picker file before inspection", async ({ page }) => {
   await ready(page);
   await page.evaluate(() => {

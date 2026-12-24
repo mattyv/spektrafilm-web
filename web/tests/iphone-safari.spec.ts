@@ -86,11 +86,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("fits the iPhone Safari viewport and exposes distinct photo and RAW filters", async ({ page }) => {
-  await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", {
+  await page.evaluate(() => Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
     value: { getUserMedia: async () => new MediaStream() },
   }));
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await expect(page.locator("#product-version")).toBeVisible();
   await expect(page.locator("#product-version")).toHaveText(/^v\d+\.\d+\.\d+$/);
@@ -112,7 +111,6 @@ test("fits the iPhone Safari viewport and exposes distinct photo and RAW filters
 });
 
 test("double-taps a slider to reset it on iPhone", async ({ page }) => {
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const exposure = page.locator("#exposure");
   await exposure.fill("2");
@@ -125,7 +123,6 @@ test("double-taps a slider to reset it on iPhone", async ({ page }) => {
 for (const control of ["blacks", "shadows", "highlights", "whites"] as const) {
   test(`positive ${control} brightens ${control} in iPhone Reference Quality`, async ({ page }) => {
     test.setTimeout(10 * 60_000);
-    await page.goto("/");
     await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
     await page.locator("#file-input").setInputFiles(dng);
     await expect(page.getByRole("button", { name: "Show before" })).toBeVisible({ timeout: 3 * 60_000 });
@@ -175,7 +172,6 @@ test("Open photos previews an extensionless RAW with Fast GPU selected", async (
 
 test("renders a mobile DNG after switching print off and back on", async ({ page }) => {
   test.setTimeout(10 * 60_000);
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles({ name: "mobile.dng", mimeType: "image/x-adobe-dng", buffer: readFileSync(dng) });
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 60_000 });
@@ -197,7 +193,6 @@ test("renders a mobile DNG after switching print off and back on", async ({ page
 
 test("applies Auto white balance to a large RAW without a second image decode", async ({ page }) => {
   test.setTimeout(10 * 60_000);
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles(leicaDng);
   await page.getByRole("button", { name: /^Use safe/ }).click();
@@ -221,7 +216,6 @@ test("applies Auto white balance to a large RAW without a second image decode", 
 });
 
 test("bounds a large photo before repeated iPhone slider previews", async ({ page }) => {
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   const jpeg = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -265,7 +259,6 @@ test("bounds a large photo before repeated iPhone slider previews", async ({ pag
 
 test("keeps every Leica renderer and output format inside the iPhone memory budget", async ({ page }) => {
   test.setTimeout(30 * 60_000);
-  await page.goto("/");
   await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
   await page.locator("#file-input").setInputFiles(leicaDng);
   await page.getByRole("button", { name: /^Use safe/ }).click();
