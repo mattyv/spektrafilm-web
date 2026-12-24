@@ -53,7 +53,7 @@ app.innerHTML = `
       </dialog>
       <figure class="preview" id="preview" hidden>
         <img id="preview-image" alt="Current photo preview" />
-        <div class="preview-meta" id="preview-meta"></div>
+        <div class="preview-meta" id="preview-meta" role="status"></div>
       </figure>
     </div>
     <aside class="controls" aria-label="Film controls">
@@ -464,15 +464,10 @@ let pickingWhiteBalance = false;
 let exportActivityTimer = 0;
 const viewPointers = new Map<number, { x: number; y: number }>();
 let viewGesture = { distance: 0, centerX: 0, centerY: 0, zoom: 1, panX: 0, panY: 0 };
-const rawExtensions = new Set(["dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "orf", "rw2", "pef", "srw", "x3f", "iiq", "3fr"]);
 const desktop = !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const electron = /SpektraElectron/i.test(navigator.userAgent);
 const webkit = isWebKitUserAgent(navigator.userAgent);
 const desktopLimits = JSON.stringify({ memoryBudgetBytes: 8 * 1024 ** 3, maxStorageBindingBytes: 2 * 1024 ** 3 });
-
-function isRaw(file: File) {
-  return rawExtensions.has(file.name.split(".").pop()?.toLowerCase() ?? "");
-}
 
 function closeCamera() {
   for (const track of cameraStream?.getTracks() ?? []) track.stop();
@@ -899,19 +894,23 @@ async function addFiles(files: File[]) {
     notify("The local engine is still starting. Try again in a moment.");
     return;
   }
-  const additions: QueueItem[] = files.map((file) => ({ id: crypto.randomUUID(), file, url: isRaw(file) ? "" : URL.createObjectURL(file), rotation: 0, zoom: 1, panX: 0, panY: 0 }));
+  const additions: QueueItem[] = files.map((file) => ({ id: crypto.randomUUID(), file, url: "", rotation: 0, zoom: 1, panX: 0, panY: 0 }));
   importsPending += additions.length;
   queue.push(...additions);
   renderQueue();
   if (!selectedId && additions[0]) select(additions[0].id);
 
   for (const item of additions) {
+    let stage = "Reading file";
     try {
       const bytes = await item.file.arrayBuffer();
-      if (isRaw(item.file)) item.sourceBytes = bytes.slice(0);
-      const inspection = await askEngine({ type: "inspect", bytes, limits: desktop ? desktopLimits : undefined }, [bytes]);
-      if (isRaw(item.file)) {
-        const rawBytes = item.sourceBytes!.slice(0);
+      stage = "Inspecting image";
+      // Keep the picker read intact until the engine identifies the source.
+      const inspection = await askEngine({ type: "inspect", bytes, limits: desktop ? desktopLimits : undefined });
+      if (inspection.isRaw) {
+        stage = "Creating RAW preview";
+        item.sourceBytes = bytes;
+        const rawBytes = bytes.slice(0);
         const previewPolicy = rawPreviewPolicy(!desktop, document.querySelector<HTMLSelectElement>("#raw-demosaic")!.value, inspection.megapixels);
         const previewBytes = await askEngine({
           type: "preview",
@@ -923,13 +922,15 @@ async function addFiles(files: File[]) {
         }, [rawBytes]);
         item.url = URL.createObjectURL(new Blob([previewBytes], { type: "image/jpeg" }));
       } else {
-        const preview = await photoPreview(item.file, item.url, inspection.width, inspection.height);
+        stage = "Creating photo preview";
+        const preview = await photoPreview(item.file, inspection.width, inspection.height);
         item.url = preview.url;
         item.previewPreservesMetadata = preview.preserveMetadata;
       }
       item.inspection = inspection;
     } catch (error) {
-      item.error = String(error);
+      item.error = `${stage} failed (${item.file.type || "unknown type"}, ${item.file.size} bytes). ${String(error)}`;
+      item.sourceBytes = undefined;
     } finally {
       importsPending -= 1;
     }
@@ -938,10 +939,10 @@ async function addFiles(files: File[]) {
   }
 }
 
-async function photoPreview(file: File, originalUrl: string, width: number, height: number) {
+async function photoPreview(file: File, width: number, height: number) {
   const maximumDimension = desktop ? 2400 : 1200;
   const longest = Math.max(width, height);
-  if (longest <= maximumDimension) return { url: originalUrl, preserveMetadata: true };
+  if (longest <= maximumDimension) return { url: URL.createObjectURL(file), preserveMetadata: true };
   const scale = maximumDimension / longest;
   const resizedWidth = Math.max(1, Math.round(width * scale));
   const resizedHeight = Math.max(1, Math.round(height * scale));
@@ -953,7 +954,6 @@ async function photoPreview(file: File, originalUrl: string, width: number, heig
   bitmap.close();
   const preview = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Photo preview failed")), "image/jpeg", .9));
   canvas.width = canvas.height = 1;
-  URL.revokeObjectURL(originalUrl);
   return { url: URL.createObjectURL(preview), preserveMetadata: false };
 }
 
@@ -980,6 +980,8 @@ function renderSelected(item: QueueItem) {
   empty.hidden = true;
   preview.hidden = false;
   const displayedUrl = showingAfter ? item.processedUrl : item.url;
+  previewImage.hidden = !displayedUrl;
+  previewMeta.classList.toggle("import-error", Boolean(item.error));
   if (displayedUrl) previewImage.src = displayedUrl;
   else previewImage.removeAttribute("src");
   applyView(item);
@@ -987,7 +989,7 @@ function renderSelected(item: QueueItem) {
   if (item.inspection) {
     const size = `${item.inspection.width} × ${item.inspection.height} · ${item.inspection.megapixels.toFixed(1)} MP`;
     const storageSafe = 128 * 1024 * 1024 / 12 / 1_000_000;
-    const rawSafe = isRaw(item.file) && item.inspection.megapixels > 24 ? item.inspection.megapixels / 4 : storageSafe;
+    const rawSafe = item.inspection.isRaw && item.inspection.megapixels > 24 ? item.inspection.megapixels / 4 : storageSafe;
     const fastSafe = safeExportMegapixels(!desktop, "fast", item.inspection.maximumSafeMegapixels, Math.min(storageSafe, rawSafe), webkit, electron);
     const referenceSafe = safeExportMegapixels(!desktop, "reference", item.inspection.maximumSafeMegapixels, Math.min(storageSafe, rawSafe), webkit, electron);
     const selectedSafe = exportMode === "fast" ? fastSafe : referenceSafe;
@@ -1041,7 +1043,7 @@ function renderQueue() {
     const name = document.createElement("span");
     name.textContent = item.file.name;
     const status = document.createElement("i");
-    status.textContent = item.saved ? "Saved" : item.result ? "Ready to save" : item.inspection?.requiresResize && !electron && !item.approvedScale ? "Choose output size" : item.inspection ? `${item.inspection.megapixels.toFixed(1)} MP` : item.error ? "Needs decoder" : "Reading…";
+    status.textContent = item.saved ? "Saved" : item.result ? "Ready to save" : item.inspection?.requiresResize && !electron && !item.approvedScale ? "Choose output size" : item.inspection ? `${item.inspection.megapixels.toFixed(1)} MP` : item.error ? "Open failed" : "Reading…";
     choose.append(thumbnail, name, status);
     choose.addEventListener("click", () => select(item.id));
     card.append(choose);
@@ -1105,11 +1107,11 @@ async function processItem(item: QueueItem, progress: (value: number, label: str
   const engine = engineConfiguration(recipe);
   progress(10, "Preparing image…");
   const details = outputDetails(item);
-  const previewSource = !desktop && exportMode === "reference" && !isRaw(item.file);
+  const previewSource = !desktop && exportMode === "reference" && !item.inspection?.isRaw;
   const bytes = previewSource ? await (await fetch(item.url)).arrayBuffer() : await readSource(item);
   progress(20, "Loading pixels…");
   const storageSafeMegapixels = 128 * 1024 * 1024 / 12 / 1_000_000;
-  const rawSafeMegapixels = isRaw(item.file) && item.inspection!.megapixels > 24 ? item.inspection!.megapixels / 4 : storageSafeMegapixels;
+  const rawSafeMegapixels = item.inspection?.isRaw && item.inspection!.megapixels > 24 ? item.inspection!.megapixels / 4 : storageSafeMegapixels;
   const safeMegapixels = safeExportMegapixels(!desktop, exportMode, item.inspection!.maximumSafeMegapixels, Math.min(storageSafeMegapixels, rawSafeMegapixels), webkit, electron);
   const longest = Math.max(item.inspection!.width, item.inspection!.height);
   const inputMegapixels = previewSource
@@ -1537,11 +1539,12 @@ for (const id of ["film-stock", "print-stock", "auto-exposure", "scan-target", "
 
 for (const id of ["raw-white-balance", "raw-demosaic"]) document.querySelector(`#${id}`)!.addEventListener("change", async () => {
   try {
-    invalidateStoredResults(queue.filter((candidate) => isRaw(candidate.file)));
+    const rawItems = queue.filter((candidate) => candidate.inspection?.isRaw);
+    invalidateStoredResults(rawItems);
     queueConfiguration(currentRecipe());
     invalidateProcessedPreviews();
     showingAfter = false;
-    for (const item of queue.filter((candidate) => isRaw(candidate.file))) {
+    for (const item of rawItems) {
       const bytes = item.sourceBytes!.slice(0);
       const previewPolicy = rawPreviewPolicy(!desktop, document.querySelector<HTMLSelectElement>("#raw-demosaic")!.value, item.inspection?.megapixels);
       const previewBytes = await askEngine({

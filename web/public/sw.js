@@ -1,4 +1,4 @@
-const CACHE = "spektra-mobile-v0.2.29";
+const CACHE = "spektra-mobile-v0.2.30";
 const SHELL = ["/", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

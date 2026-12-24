@@ -141,6 +141,38 @@ for (const control of ["blacks", "shadows", "highlights", "whites"] as const) {
   });
 }
 
+test("Open photos accepts rendered bytes with a RAW filename", async ({ page }) => {
+  test.setTimeout(90_000);
+  await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
+  await page.locator("#photo-input").setInputFiles({
+    name: "library.dng", mimeType: "image/jpeg", buffer: readFileSync(new URL("../public/icon.jpg", import.meta.url)),
+  });
+  await expect(page.locator("#preview-meta")).toContainText("MP");
+  await page.locator("#preview-image").evaluate((image: HTMLImageElement) => image.decode());
+});
+
+test("Open photos previews an extensionless RAW with Fast GPU selected", async ({ page }) => {
+  test.setTimeout(90_000);
+  await expect(page.locator("#engine-state")).toContainText("Local engine", { timeout: 60_000 });
+  await expect(page.locator('[data-mode="fast"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#photo-input").setInputFiles({
+    name: "library-item", mimeType: "", buffer: readFileSync(dng),
+  });
+  await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 30_000 });
+  const thumbnail = page.locator(".queue-select img");
+  await thumbnail.evaluate((image: HTMLImageElement) => image.decode());
+  await expect(page.locator("#preview-image")).toBeVisible();
+  // WebKit can display some DNGs natively. Verify the RAW path retained the
+  // original bytes even when the picker can no longer supply them.
+  await page.evaluate(() => {
+    File.prototype.arrayBuffer = () => Promise.reject(new DOMException("Picker expired", "NotReadableError"));
+  });
+  await page.locator("#output-format").selectOption("jpeg");
+  const download = page.waitForEvent("download");
+  await page.locator("#export").click();
+  expect((await download).suggestedFilename()).toMatch(/\.jpg$/);
+});
+
 test("renders a mobile DNG after switching print off and back on", async ({ page }) => {
   test.setTimeout(10 * 60_000);
   await page.goto("/");

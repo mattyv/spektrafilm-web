@@ -114,6 +114,7 @@ export type EngineModule = EngineFunctions & {
 };
 
 export type Inspection = {
+  isRaw: boolean;
   width: number;
   height: number;
   megapixels: number;
