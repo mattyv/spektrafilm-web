@@ -193,7 +193,7 @@ test("switches the main screen to Traditional Chinese and remembers the choice",
     "白色邊框", "暈影量", "套用調整", "JPEG 品質",
   ]) await expect(page.locator("label").filter({ hasText: label }).first()).toBeVisible();
   for (const [id, text] of [
-    ["undo", "復原"], ["rotate", "旋轉"], ["reset-view", "重設檢視"], ["compare", "前後比較"],
+    ["undo", "復原"], ["rotate", "旋轉"], ["reset-view", "重設檢視"], ["compare", "顯示原圖"],
     ["camera-capture", "使用照片"], ["camera-cancel", "取消"], ["white-balance-picker", "選取中性點"],
     ["save-recipe", "儲存配方"], ["export-recipe", "匯出配方"], ["export", "使用快速 GPU 匯出"],
     ["cancel-export", "取消目前匯出"], ["export-queue", "匯出安全佇列"], ["cancel-batch", "完成目前項目後停止"],

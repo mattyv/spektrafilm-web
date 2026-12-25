@@ -249,14 +249,17 @@ test("loads a photo-library image and the CC0 DNG on an iPhone budget", async ({
   await expect(page.locator("#file-input")).toHaveAttribute("accept", /^\.dng,/);
   await page.locator("#photo-input").setInputFiles({ name: "library-photo.jpg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(page.locator(".queue-item")).toHaveCount(1);
-  await page.locator("#file-input").setInputFiles(dng);
+  await page.locator("#file-input").setInputFiles({ name: "canon.dng", mimeType: "image/x-adobe-dng", buffer: stockDng });
   await expect(page.locator(".queue-item")).toHaveCount(2);
   await page.locator(".queue-select").nth(1).click();
   await expect(page.locator("#preview-meta")).toContainText("MP", { timeout: 60_000 });
   await expect(page.locator("#export")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Show original" })).toBeVisible({ timeout: 3 * 60_000 });
   const baseline = await displayedImage(page);
-  expect(Math.max(baseline.width, baseline.height)).toBeGreaterThanOrEqual(1_200);
+  // The Canon's 2144-wide sensor sets the scale, then RAW development applies its default crop.
+  const sensorScale = 1_200 / 2_144;
+  expect(baseline.width).toBe(Math.round(2_048 * sensorScale));
+  expect(baseline.height).toBe(Math.round(1_536 * sensorScale));
   await page.locator("#exposure").fill("2");
   await expect.poll(() => page.locator("#preview-image").getAttribute("src"), { timeout: 3 * 60_000 }).not.toBe(baseline.src);
   expect(Math.abs((await displayedImage(page)).light - baseline.light)).toBeGreaterThan(8);
